@@ -1,0 +1,26 @@
+{
+  "files.exclude": {
+    "**/.pycache": true,
+    "**/*.pyc": true,
+    "**/*.pyo": true,
+    "**/.pytest_cache": true,
+    "**/.ruff_cache": true
+  },
+  "search.exclude": {
+    "**/.pycache": true,
+    "**/*.pyc": true,
+    "**/*.pyo": true,
+    "**/.pytest_cache": true,
+    "**/.ruff_cache": true
+  },
+  "python.analysis.exclude": [
+    "**/.pycache",
+    "**/*.pyc",
+    "**/.pytest_cache",
+    "**/.ruff_cache"
+  ],
+  "python.terminal.activateEnvironment": true,
+  "terminal.integrated.env.osx": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+  }
+}

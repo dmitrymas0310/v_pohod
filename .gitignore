@@ -1,0 +1,11 @@
+.venv/
+.venv-modern/
+__pycache__/
+.pycache/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.env
+v_pohod.db
+v_pohod_verify.db

@@ -1,0 +1,51 @@
+[project]
+name = "v-pohod"
+version = "0.1.0"
+description = "Backend for a safe mountain route planning service."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "alembic>=1.13.0",
+    "fastapi>=0.115.0",
+    "defusedxml>=0.7.1",
+    "geographiclib>=2.0",
+    "gpxpy>=1.6,<2",
+    "httpx>=0.27.0",
+    "python-multipart>=0.0.20",
+    "shapely>=2.0,<3",
+    "numpy>=1.26,<3",
+    "pyproj>=3.6,<4",
+    "polyline>=2.0,<3",
+    "pydantic>=2.8.0",
+    "pydantic-settings>=2.4.0",
+    "sqlalchemy>=2.0.0",
+    "uvicorn[standard]>=0.30.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+]
+
+[build-system]
+requires = ["setuptools>=69.0.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"v_pohod.matching" = ["rules.json"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "live_dem: optional test against the public Open Topo Data API",
+    "live_osm: optional test against public Overpass and Valhalla APIs",
+]

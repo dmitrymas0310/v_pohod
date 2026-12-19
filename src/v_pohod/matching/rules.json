@@ -1,0 +1,15 @@
+{
+  "matchingVersion": "1.0.3",
+  "osmObstaclesEnabled": false,
+  "thresholds": {
+    "distance": {"match": 1.0, "slightlyAbove": 1.2, "above": 1.5},
+    "elevation": {"match": 1.0, "slightlyAbove": 1.2, "above": 1.5},
+    "duration": {"match": 1.0, "slightlyAbove": 1.2, "above": 1.5}
+  },
+  "similarityThreshold": 0.2,
+  "similarRoutesLimit": 3,
+  "epsilon": {"distance": 0.1, "elevation": 10.0, "duration": 0.1},
+  "historyAgeThresholds": {"recentMonths": 3, "currentMonths": 12, "historicalMonths": 24},
+  "highConfidenceMinConfirmed": 3,
+  "routeReviewMaxAgeDays": 365
+}
