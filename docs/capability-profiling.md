@@ -1,56 +1,45 @@
-# Capability Profiling MVP
+<a name="capability-profiling-mvp"></a>
 
-Independent component for the questionnaire and observed hiking experience.
-It does not calculate route suitability, rank routes, produce a fitness score,
-or determine medical fitness. Matching Engine remains a separate future component.
+# Профиль возможностей туриста
 
-## UI And API
+Модуль MVP хранит анкету и наблюдения по истории походов. Персональный подбор и ранжирование выполняет отдельный [модуль подбора](matching-engine.md). Профиль не содержит балла физической подготовки или заключения о медицинском допуске.
 
-`/profile` is a local, single-profile interface using user ID `local`.
-The API supports separate user IDs (1-80 ASCII letters, digits, `_`, `-`):
+<a name="ui-and-api"></a>
 
-| Method | Path after `/api/v1/users/{userId}` | Operation |
+## Интерфейс и API
+
+Страница `/profile` работает с одним локальным профилем `local`. API поддерживает отдельные идентификаторы пользователей длиной от 1 до 80 символов. Допустимы латинские буквы, цифры, `_` и `-`.
+
+| Метод | Путь после `/api/v1/users/{userId}` | Операция |
 | --- | --- | --- |
-| POST | `/capability-profile` | Create from questionnaire, 201 |
-| GET | `/capability-profile` | Read current derived profile |
-| PUT | `/questionnaire` | Replace declaration, preserve history |
-| POST | `/capability-profile/recalculate` | Re-evaluate and increment version |
-| POST | `/completions` | Register event, 201; identical replay, 200 |
-| GET | `/completions` | Read non-deleted history |
-| PUT | `/completions/{completionId}` | Correct feedback |
-| DELETE | `/completions/{completionId}` | Remove from observations, 204 |
+| POST | `/capability-profile` | Создать профиль по анкете, 201 |
+| GET | `/capability-profile` | Получить текущий рассчитанный профиль |
+| PUT | `/questionnaire` | Заменить ответы анкеты с сохранением истории |
+| POST | `/capability-profile/recalculate` | Пересчитать профиль и увеличить его версию |
+| POST | `/completions` | Зарегистрировать событие, 201. При повторе того же запроса возвращается 200 |
+| GET | `/completions` | Получить историю без удалённых записей |
+| PUT | `/completions/{completionId}` | Исправить отзыв о прохождении |
+| DELETE | `/completions/{completionId}` | Удалить прохождение из наблюдений, 204 |
 
-Routes reference the UUID Route Processing store, not integer catalog IDs.
-READY and PARTIALLY_PROCESSED tracks are accepted; unavailable route metrics stay null.
+Маршруты указываются по UUID обработанных треков. Целочисленные идентификаторы каталога здесь не используются. Допустимы треки в статусах `READY` и `PARTIALLY_PROCESSED`. Недоступные показатели остаются `null`.
 
-**No authentication exists in this MVP.** User IDs separate records but are not
-authorization. Bind to localhost only. Add authenticated identity, ownership
-checks, CSRF protection and retention/deletion policies before public deployment.
-Do not interpret a selected uploaded route as independently verified evidence
-that this person actually traversed it, or that its activity was pedestrian.
-Only walking completions belong in this component; an activity-type registry
-and enforcement are still needed before accepting mixed-activity datasets.
+В MVP нет аутентификации. Идентификаторы разделяют записи, но не ограничивают доступ к ним, поэтому сервер должен слушать только localhost. Для открытого развёртывания нужны аутентификация, проверка владельца записей, защита от CSRF и правила хранения и удаления данных.
 
-## Questionnaire
+История предназначена для пеших прохождений. Выбор загруженного трека не подтверждает, что пользователь прошёл его или что передвижение было пешим. Для наборов с разными видами активности ещё нужно хранить и проверять тип активности.
 
-Eight required categories map to explicit ranges. `OVER_20`, `OVER_8`,
-`OVER_1000`, `OVER_15` and `5_PLUS` preserve an open upper bound (`max: null`),
-not a manufactured point estimate. Lower boundaries are category boundaries,
-not measured values. Unknown experience is null, never zero.
+<a name="questionnaire"></a>
 
-Additional optional fields: comfortableElevationM, maxDistanceKm, maxDurationH,
-terrainExperience, technicalSkills. Ranges require finite, nonnegative values
-and min <= max. The eight-question form exposes technical declarations in a
-disclosure, and comfortable elevation has a separate optional range disclosure;
-other optional fields remain available via API and are preserved
-when editing the questionnaire in UI.
+## Анкета
 
-For 3-4 / 5+ consecutive days, `maxConsecutiveDays` stays null and
-`consecutiveDaysRange` retains the answer. Scalar/range provenance is
-QUESTIONNAIRE. No maximum of independent observed dimensions is combined into
-a synthetic comfortable route.
+Восемь обязательных ответов преобразуются в диапазоны. У вариантов `OVER_20`, `OVER_8`, `OVER_1000`, `OVER_15` и `5_PLUS` верхняя граница открыта (`max: null`). Нижняя граница задаётся категорией анкеты. Неизвестный опыт хранится как `null`.
 
-## Completion Example
+Необязательные поля включают `comfortableElevationM`, `maxDistanceKm`, `maxDurationH`, `terrainExperience` и `technicalSkills`. Границы должны быть конечными и неотрицательными, с `min <= max`. В форме технические навыки и диапазон комфортного набора высоты вынесены в отдельные раскрывающиеся блоки. Остальные необязательные поля доступны через API и сохраняются при редактировании анкеты в интерфейсе.
+
+Для ответов «3–4» и «5 и более» ходовых дней подряд `maxConsecutiveDays` остаётся `null`, а исходный диапазон сохраняется в `consecutiveDaysRange`. Источник чисел и диапазонов отмечается как `QUESTIONNAIRE`. Максимумы, достигнутые в разных походах, не объединяются в условный «комфортный маршрут».
+
+<a name="completion-example"></a>
+
+## Пример записи о прохождении
 
 ```json
 {
@@ -73,71 +62,46 @@ a synthetic comfortable route.
 }
 ```
 
-Incomplete results require a reason, including UNKNOWN. Completed results
-must not carry a non-completion reason. Future completion dates are rejected.
-RPE is an integer 1-5, a product scale, not the original Borg scale.
-Talk test and next-load preference are stored, not used as capability proof.
+При неполном прохождении причина обязательна и может иметь значение `UNKNOWN`. При полном прохождении причину незавершения передавать нельзя. Даты в будущем отклоняются. Субъективное усилие (RPE) задаётся целым числом от 1 до 5 по шкале проекта. Оригинальная шкала Борга отличается. Результат разговорного теста и предпочтение по следующей нагрузке сохраняются как обратная связь.
 
-Planned metrics are a snapshot from Route Processing. Planned duration is
-explicitly ESTIMATED_WALKING_TIME. Actual metrics are separately recorded with
-USER_FEEDBACK field provenance. Optional actualTrackId replaces only distance
-and elevation with a snapshot from that user-supplied processed track; it never
-sets actual duration from Tobler time. Provenance is USER_SUPPLIED_TRACK and
-pathVerification remains UNVERIFIED. Missing actual metrics stay null even for
-a declared complete traversal. Original user-reported metrics are also returned
-as reportedMetrics so editing subjective feedback does not replace snapshots.
-Technical skills always separate declared YES/NO/UNKNOWN from confirmed UNKNOWN.
-No automatic technical confirmation is implemented without reliable path evidence.
+Плановые показатели берутся из снимка обработки трека. Источник плановой длительности отмечается как `ESTIMATED_WALKING_TIME`. Фактические показатели записываются отдельно с источником `USER_FEEDBACK` на уровне полей. Если передан `actualTrackId`, из снимка указанного пользователем трека берутся только дистанция и набор высоты. Фактическая длительность не подставляется из расчёта по Тоблеру. Источник таких данных отмечается как `USER_SUPPLIED_TRACK`, а `pathVerification` остаётся `UNVERIFIED`.
 
-## Deterministic Rules
+Неизвестные фактические показатели остаются `null` даже для полного прохождения. В `reportedMetrics` также возвращаются изначально указанные пользователем значения, поэтому редактирование субъективной оценки не подменяет снимки. Для технических навыков отдельно хранятся заявленные `YES`, `NO`, `UNKNOWN` и подтверждённое значение `UNKNOWN`. Автоматическое подтверждение потребует надёжных сведений о фактически пройденном пути.
 
-- Completed RPE 1-2: COMFORTABLE.
-- Completed RPE 3: MODERATE, included in comfortableObservations.
-- Completed RPE 4-5: HIGH_LOAD, never changes declared comfortable ranges.
-- Partial/not completed due to physical fatigue: PHYSICAL_DIFFICULTY.
-- Other incomplete results: INCONCLUSIVE, retained only in history.
+<a name="deterministic-rules"></a>
 
-Each observation preserves the entire tuple of actual parameters, planned
-snapshot, RPE, classification, sources and date. Recalculation derives groups
-from current history, so corrections and deletions cannot leave stale aggregates.
+## Правила классификации
 
-Recency uses calendar months with month-end clamping: <=3 months RECENT,
->3 to <=12 CURRENT, >12 to <=24 HISTORICAL, older OUTDATED.
-Old observations remain in history. Categories are evaluated at read time;
-consumers must consider evaluatedAt as well as profileVersion when caching.
+- Полное прохождение с RPE 1–2 получает `COMFORTABLE`.
+- Полное прохождение с RPE 3 получает `MODERATE` и включается в `comfortableObservations`.
+- Полное прохождение с RPE 4–5 получает `HIGH_LOAD`. Заявленные комфортные диапазоны не меняются.
+- Частичное или незавершённое прохождение из-за физической усталости получает `PHYSICAL_DIFFICULTY`.
+- Остальные неполные прохождения получают `INCONCLUSIVE` и остаются только в истории.
 
-## Pilot Decisions
+В каждом наблюдении сохраняются фактические показатели целым набором, снимок плановых параметров, RPE, класс, источники и дата. При пересчёте группы строятся из текущей истории, поэтому исправления и удаления учитываются в агрегатах.
 
-Status: version 1 INITIAL; the first completion at version 2 OBSERVED;
-subsequent changes UPDATED. Deleting all completions does not reset the version.
+Давность определяется в календарных месяцах. Если нужного дня в месяце нет, берётся последний день месяца. До 3 месяцев включительно действует `RECENT`, свыше 3 и до 12 включительно — `CURRENT`, свыше 12 и до 24 включительно — `HISTORICAL`, далее — `OUTDATED`. Старые наблюдения остаются в истории. Категории рассчитываются при чтении, поэтому при кэшировании нужно учитывать `evaluatedAt` вместе с `profileVersion`.
 
-Completeness: no active completions LOW; otherwise MEDIUM; HIGH requires
-at least `CP_HIGH_COMPLETENESS_MIN_OBSERVATIONS` (default 3) complete hikes
-within 12 calendar months with known actual distance, gain and duration.
-HIGH includes high-load hikes because completeness is not comfortable ability.
-This threshold is a provisional pilot rule, exposed in metadata, not a validated
-measure of preparation or recommendation confidence.
+<a name="pilot-decisions"></a>
 
-## Storage And Consistency
+## Правила пилотной версии
 
-SQLAlchemy tables capability_profiles and route_completions are created at startup.
-Profile version uses optimistic compare-and-swap; concurrent mutations roll back
-with 409 and can be retried. History mutations and version increments commit in
-one transaction. Unique (userId,eventId) guarantees no duplicate event. Distinct
-hikes on the same route must use distinct event IDs. Reusing an event ID with a
-different payload returns 409. A concurrent identical replay may initially return
-409, then 200 on retry after the winner commits.
+Первая версия получает статус `INITIAL`. После первого прохождения версия 2 получает статус `OBSERVED`. Последующим изменениям соответствует `UPDATED`. Удаление всех прохождений не сбрасывает версию.
 
-Deletion excludes the row from history and derived groups but keeps an internal
-tombstone and original request for replay detection. Replaying a deleted event
-returns deleted:true, does not resurrect it or increment version. This is an
-MVP error-correction mechanism, not an implementation of personal-data erasure.
-Original planned metrics are preserved when editing feedback after reprocessing.
+При отсутствии активных записей полнота имеет значение `LOW`, при их наличии — как минимум `MEDIUM`. Для `HIGH` требуется не менее `CP_HIGH_COMPLETENESS_MIN_OBSERVATIONS` полных прохождений (по умолчанию 3) за последние 12 календарных месяцев с известными фактическими дистанцией, набором и длительностью. Прохождения с высокой нагрузкой учитываются, поскольку здесь измеряется полнота данных. Порог указан в метаданных как предварительное правило пилота и не прошёл валидацию для оценки подготовки или уверенности в подборе.
 
-## Verification
+<a name="storage-and-consistency"></a>
 
-`tests/test_capability.py` covers AC-01 through AC-12, range preservation,
-classification, null actual values, provenance, recency boundaries, edits,
-deletions, idempotency, conflicts, user record isolation and optimistic locking.
-Browser smoke verification uses a separate copy of the database, not fake
-answers inserted into the user's working profile.
+## Хранение и согласованность
+
+SQLAlchemy создаёт таблицы `capability_profiles` и `route_completions` при запуске. Для изменения профиля используется оптимистическая проверка версии (compare-and-swap). При конфликте изменения откатываются с ответом 409, запрос можно повторить. Изменение истории и увеличение версии выполняются в одной транзакции.
+
+Уникальная пара `(userId,eventId)` защищает от дублирования. Разным прохождениям одного маршрута нужны разные идентификаторы событий. Повторное использование `eventId` с другим содержимым даёт 409. Одновременный повтор идентичного запроса может сначала получить 409, а после успешной записи первого запроса — 200 при повторе.
+
+Удалённая запись исключается из истории и производных групп. В базе сохраняется отметка об удалении и исходный запрос для распознавания повторов. При повторе удалённого события возвращается `deleted:true` без восстановления записи или изменения версии. Этот механизм предназначен для исправления записей. Удаление персональных данных по нему не выполняется. При редактировании отзыва исходный снимок плановых показателей сохраняется, даже если трек был обработан повторно.
+
+<a name="verification"></a>
+
+## Проверка
+
+`tests/test_capability.py` покрывает AC-01–AC-12, сохранение диапазонов, классификацию, `null` в фактических показателях, источники данных, границы давности, правки, удаление, идемпотентность, конфликты, изоляцию записей пользователей и оптимистическую блокировку. Для быстрой проверки в браузере используется отдельная копия базы.

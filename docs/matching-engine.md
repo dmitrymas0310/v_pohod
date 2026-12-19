@@ -1,49 +1,35 @@
-# Matching Engine MVP 1.0.3
+<a name="matching-engine-mvp-103"></a>
 
-Current MVP scope: obstacle assessment is disabled (`osmObstaclesEnabled: false`).
-OSM candidates, reviews, manual technicalObstacles and excludedObstacles do not
-affect matching. Saved data remains intact; forms and map markers are hidden,
-and obstacle-review writes return 410. Terrain/navigation checks remain active.
-Results explicitly do not assess obstacles or certify safety. The older obstacle
-workflow below is retained as historical implementation documentation, not active
-MVP behavior. Surface diagnostics and map matching remain enabled.
+# Персональный подбор маршрутов (Matching Engine 1.0.3)
 
-Deterministic personal matching for one-day walking routes in Saint Petersburg
-and Leningrad Oblast. It is not universal route difficulty, medical clearance,
-a probability of completion or a safety guarantee. No ML, LLM, geocoding,
-network calls, elevation calculations or capability/history mutations occur
-inside the evaluator.
+Модуль сопоставляет расчётную нагрузку однодневных пеших маршрутов Санкт-Петербурга и Ленинградской области с привычной нагрузкой, навыками и предпочтениями пользователя. Правила детерминированы. Вычислительное ядро работает с подготовленными данными и не обращается к ML, LLM, геокодированию или сети, не пересчитывает высоты и не изменяет профиль или историю. Результат ограничен предварительным подбором. Медицинский допуск, универсальная сложность, вероятность прохождения и безопасность не оцениваются.
 
-## Workflow
+В текущем MVP оценка препятствий выключена (`osmObstaclesEnabled: false`). На подбор не влияют кандидаты OSM, решения об их проверке, `technicalObstacles` и `excludedObstacles`. Сохранённые данные доступны в истории. Формы и маркеры скрыты, а запрос записи проверки возвращает 410. Проверки рельефа и ориентирования, сопоставление с картой OSM и диагностика покрытия работают. Исторический сценарий проверки препятствий описан в конце документа.
 
-1. Fill `/profile`, including the optional **comfortable** elevation range if known.
-   Maximum historical elevation is deliberately not substituted for comfortable gain.
-2. Open the track's **Сведения для подбора** at `/tracks/{uuid}/requirements`.
-   Record activity, region, days, access, availability, navigation, route type,
-   reviewed terrain/obstacles, review date and source note.
-3. Open `/matching`, specify hard limits and preferences, select tracks and evaluate.
-4. Read the ranked main list or switch to verification/excluded results.
+<a name="workflow"></a>
 
-Existing tracks are not silently marked accessible or obstacle-free. No working
-route has been given fabricated review metadata. UNKNOWN defaults normally yield
-NEEDS_VERIFICATION until actual source data is supplied. A water route is excluded
-as soon as its activity is explicitly recorded as WATER; route names are not classifiers.
+## Как пользоваться подбором
 
-The interface uses the existing local profile `local`. API user IDs remain strings
-to match Capability Profiling (the requirement's UUID user identity is a future auth
-integration concern). UUID route IDs reference processed tracks, not integer tours.
+1. Заполните анкету на `/profile`. Укажите комфортный диапазон набора высоты, если он известен. Максимальный набор из истории не подставляется в это поле.
+2. Откройте **Сведения для подбора** на странице `/tracks/{uuid}/requirements`. Укажите вид активности, регион, число дней, доступность и право прохода, ориентирование, тип маршрута, проверенный рельеф, дату проверки и источник.
+3. Откройте `/matching`, задайте обязательные ограничения и предпочтения, выберите треки и запустите расчёт.
+4. Просмотрите ранжированный список. Маршруты, требующие проверки, и исключённые маршруты показаны отдельно.
+
+Для существующих треков доступность и отсутствие препятствий автоматически не подтверждаются. Критичные сведения со значением `UNKNOWN` обычно дают `NEEDS_VERIFICATION` до получения проверенных данных. Вид активности берётся из сведений о маршруте. Маршруты с явно указанным типом `WATER` исключаются.
+
+Интерфейс использует локальный профиль `local`. В API идентификаторы пользователей остаются строками для совместимости с профилем возможностей. Переход на UUID пользователей относится к будущей интеграции с аутентификацией. UUID маршрутов ссылаются на обработанные треки. Каталог туров использует отдельные целочисленные идентификаторы.
 
 ## API
 
-| Method | Path | Purpose |
+| Метод | Путь | Назначение |
 | --- | --- | --- |
-| GET | `/api/v1/matching/rules` | Validated versioned rules and SHA-256 |
-| GET | `/api/v1/matching/metrics` | Process-local operational counters |
-| GET / PUT | `/api/v1/users/{id}/matching-options` | Separate constraints/preferences/navigation declaration |
-| POST | `/api/v1/users/{id}/matches` | Evaluate 1-100 UUID routes |
-| GET / PUT | `/api/v1/routes/{uuid}/matching-requirements` | Curated route facts, independent of original geometry |
+| GET | `/api/v1/matching/rules` | Получить проверенные версионированные правила и SHA-256 |
+| GET | `/api/v1/matching/metrics` | Получить счётчики работы текущего процесса |
+| GET / PUT | `/api/v1/users/{id}/matching-options` | Прочитать или сохранить ограничения, предпочтения и заявленный опыт ориентирования |
+| POST | `/api/v1/users/{id}/matches` | Оценить от 1 до 100 треков по UUID |
+| GET / PUT | `/api/v1/routes/{uuid}/matching-requirements` | Прочитать или сохранить проверенные сведения о маршруте отдельно от исходной геометрии |
 
-Example request:
+Пример запроса. Поле `excludedObstacles` сохранено для совместимости API и при выключенной оценке препятствий не применяется.
 
 ```json
 {
@@ -60,194 +46,129 @@ Example request:
 }
 ```
 
-Omit options to use saved settings. An override applies only to this evaluation.
-It does not modify the profile or saved preferences. Duplicate route IDs are
-deduplicated; invalid UUIDs, empty/oversized batches and invalid settings return 422.
-Missing or malformed individual route records return an unranked error result,
-without cancelling other route evaluations. Missing user profile returns 404.
+Если `options` опущено, применяются сохранённые настройки. Переданные настройки действуют только для этого расчёта. Повторяющиеся UUID объединяются. Некорректные UUID, пустой пакет, пакет сверх лимита и неверные настройки дают 422. Если запись о конкретном маршруте отсутствует или повреждена, для него возвращается результат с ошибкой без места в рейтинге, а остальные маршруты оцениваются. Отсутствие профиля пользователя даёт 404.
 
-Results include matchingVersion, rulesHash, profileVersion, optionsVersion,
-optionsHash, evaluatedAt, per-route input versions, constraint and skill checks,
-dimensions/ratios, confidence reasons, historical evidence, explanation/ranking
-factors and recommendedRouteIds. Unranked routes have rank:null.
+В ответ входят `matchingVersion`, `rulesHash`, `profileVersion`, `optionsVersion`, `optionsHash`, `evaluatedAt`, версии входных данных каждого маршрута, проверки ограничений и навыков, показатели и их отношения к привычной нагрузке, причины уровня уверенности, свидетельства из истории, факторы объяснения и ранжирования и `recommendedRouteIds`. Маршруты без места в рейтинге получают `rank:null`.
 
-Reproducibility identity includes the evaluation date, full capability/history
-snapshot, settings hash, processing profile hash/token, requirements version,
-OSM published version and rule hash. Date is an explicit core input, not a hidden
-clock dependency. Identical inputs produce identical results. Elapsed timing
-is logged/aggregated separately, never included in matching output.
+Воспроизводимость обеспечивают дата расчёта, полный снимок профиля и истории, хеш настроек, хеш и токен обработки профиля трека, версия сведений о маршруте, опубликованная версия OSM и хеш правил. Дата передаётся в ядро явно. Одинаковые входные данные дают одинаковый результат. Длительность вычислений регистрируется и агрегируется отдельно от ответа подбора.
 
-## Mandatory Eligibility
+<a name="mandatory-eligibility"></a>
 
-Every check is PASS / FAIL / UNKNOWN. FAIL takes precedence over UNKNOWN.
-Failure produces EXCLUDED before any physical calculations. Unknown critical
-facts produce NEEDS_VERIFICATION; available physical dimensions may be shown
-as diagnostics but do not qualify the route for ranking.
+## Обязательные условия допуска
 
-Mandatory MVP gates: WALKING, supported region, exactly one day, OPEN,
-PUBLIC access (or PERMIT_REQUIRED with user opt-in), current curator review.
-SEASONAL is UNKNOWN, not automatically open. Default review freshness is 365 days,
-an explicit pilot policy. Permission opt-in does not assert that a permit has been obtained.
+Каждая проверка возвращает `PASS`, `FAIL` или `UNKNOWN`. Если есть `FAIL`, маршрут получает `EXCLUDED` до расчётов нагрузки. При отсутствии `FAIL` неизвестные критичные сведения дают `NEEDS_VERIFICATION`. Доступные показатели нагрузки могут отображаться для диагностики, но маршрут в рейтинг не попадает.
 
-User gates: maximum distance, total duration, gain; excluded obstacles/terrain.
-Zero maximum elevation is valid; missing values for a specified hard limit are UNKNOWN.
-Limits and preferences are stored separately from capability, with independent versions.
+Условия MVP включают `WALKING`, поддерживаемый регион, ровно один день, статус `OPEN`, право прохода `PUBLIC` (или `PERMIT_REQUIRED` при согласии пользователя) и актуальную проверку сведений о маршруте. Статус `SEASONAL` даёт `UNKNOWN`. В пилоте проверка актуальна 365 дней по умолчанию. Согласие на маршрут с пропуском не подтверждает, что пропуск получен.
 
-For terrain/obstacles, null means unreviewed and [] means a reviewed empty list.
-The editor never converts an unreviewed list into [] implicitly.
-Only published OSM snapshots are read. A confirmed on-route obstacle is positive
-evidence even if the full list is unknown. Nearby objects without occurrences
-are ignored. Non-rejected, unverified on-route obstacles and unknown water crossings
-remain candidates: they cannot prove a ford exists, but cannot satisfy a no-ford
-constraint either. Empty OSM obstacle output does not prove absence.
+Ограничения пользователя задают максимальные дистанцию, суммарную длительность, набор высоты и исключённые типы рельефа. Нулевой максимум набора допустим. Если для заданного ограничения нет значения, проверка возвращает `UNKNOWN`. Ограничения и предпочтения хранятся отдельно от профиля возможностей и имеют собственную версию.
 
-## Physical Matching
+Для списков типов рельефа и препятствий `null` обозначает отсутствие проверки, а `[]` — проверенный пустой список. Редактор не преобразует `null` в `[]` автоматически. При включённой оценке препятствий учитываются только опубликованные снимки OSM. Подтверждённое препятствие на маршруте учитывается даже при неполном списке. Объекты рядом с треком без зафиксированного прохода игнорируются. Неотклонённые непроверенные объекты на треке и неизвестные водные пересечения остаются кандидатами. Такой кандидат не подтверждает брод и не позволяет считать выполненным ограничение на отсутствие бродов. Пустой результат OSM сам по себе не подтверждает отсутствие препятствий.
 
-Dimensions are distance2D / 1000, DEM gain, estimatedTotalTimeMin / 60.
-Time includes Route Processing's rest multiplier and is labelled accordingly.
-Using total time versus the user's active-walking declaration is deliberately
-conservative; no personalized speed or recalculation is performed.
+<a name="physical-matching"></a>
 
-Ranges retain both endpoints: ratioMin=route/max; ratioMax=route/min.
-The conservative category comes from ratioMax, never from the midpoint.
-Zero lower bound leaves ratioMax undefined and status UNKNOWN. An open upper
-bound retains a defined conservative endpoint and explicit uncertainty. Missing
-values remain unknown. Numerical overflow retains SIGNIFICANTLY_ABOVE without
-serializing infinity as a numeric ratio.
+## Сопоставление физической нагрузки
 
-Per-dimension default thresholds: <=1 MATCH; <=1.2 SLIGHTLY_ABOVE; <=1.5 ABOVE;
-larger SIGNIFICANTLY_ABOVE. Config is `matching/rules.json`, validated by Pydantic
-and included in installed package data. These are pilot hypotheses, not validated
-physiological limits. Changes require a matchingVersion bump; rulesHash also
-detects accidental same-version edits.
+Используются горизонтальная длина (`distance2D / 1000`), набор высоты по цифровой модели рельефа и оценка полного времени (`estimatedTotalTimeMin / 60`). Полное время включает поправку на отдых из модуля обработки треков. Интерфейс обозначает её явно. Сопоставление полного времени с заявленной привычной длительностью ходьбы даёт осторожную оценку. Персональная скорость не рассчитывается.
 
-Overall physical result uses the worst known category, with no weighted averaging.
-Significant excess cannot be offset by excellent other dimensions or preferences.
-Some known excess can produce ABOVE_USUAL_LOAD with partial-data warnings; a clean
-MATCH requires all three dimensions known. Otherwise an all-within/unknown result
-is INSUFFICIENT_DATA, not fabricated positive assurance.
+Для диапазона привычной нагрузки рассчитываются обе границы отношения, `ratioMin=route/max` и `ratioMax=route/min`. Более осторожная категория определяется по `ratioMax`. При нулевой нижней границе `ratioMax` остаётся неопределённым, а статус — `UNKNOWN`. Открытая верхняя граница не мешает рассчитать `ratioMax`. Неопределённость интервала при этом сохраняется. Пропущенные значения остаются неизвестными. При численном переполнении сохраняется `SIGNIFICANTLY_ABOVE` без передачи бесконечности как числа.
 
-## Skills And Terrain
+Границы по умолчанию для каждого показателя:
 
-Rocky sections, steep descents, fords and declared marked/unmarked trail requirements
-map to the existing technical-skill fields. Confirmed YES -> CONFIRMED; declared NO
-without contrary confirmation -> INSUFFICIENT; otherwise NOT_CONFIRMED.
-Required navigation for unmarked/difficult routes is similarly not confirmed by a
-mere YES declaration. Confirmed absence yields SIGNIFICANTLY_ABOVE; missing critical
-skill evidence yields INSUFFICIENT_DATA. Physical fitness cannot offset either.
+| Отношение нагрузки маршрута к привычной | Категория |
+| --- | --- |
+| До 1 включительно | `MATCH` |
+| Свыше 1 до 1,2 включительно | `SLIGHTLY_ABOVE` |
+| Свыше 1,2 до 1,5 включительно | `ABOVE` |
+| Свыше 1,5 | `SIGNIFICANTLY_ABOVE` |
 
-Forest/mountain experience is checked and exposed as noncritical declared experience.
-Unknown route terrain, obstacle completeness or navigation prevents claiming that
-special requirements are known to be absent. Capability Profiling currently never
-sets independently confirmed technical skills; this matcher does not invent them.
-A future trusted verification source can supply such evidence through the domain
-contract, not a public "trust me" switch in the match request.
+Правила находятся в `matching/rules.json`. Файл входит в поставку пакета и проверяется Pydantic. Пороги — гипотезы пилота. Их физиологическая обоснованность требует проверки. При изменении правил повышается `matchingVersion`, а `rulesHash` позволяет обнаружить правки без смены версии.
 
-## History Policy
+Общая физическая оценка берётся по худшей известной категории. Другие показатели и предпочтения не компенсируют существенное превышение. Известное небольшое или заметное превышение может дать `ABOVE_USUAL_LOAD` даже при пропуске отдельного показателя. Пропуск отражается в предупреждениях. `MATCH` требует трёх известных показателей в пределах привычной нагрузки. Если известные показатели укладываются в привычную нагрузку, но часть данных отсутствует, результат — `INSUFFICIENT_DATA`.
 
-History is read, never rewritten. Complete valid RPE 1-3 observations are positive;
-RPE 4-5 are heavy; incomplete physical-fatigue hikes are adverse. Other incomplete
-results (weather/time/navigation/etc.) are not evidence of physical inability.
-This resolves FR-048's apparent conflict with FR-051 by allowing the explicit
-physical-fatigue exception to the completed-only rule.
+<a name="skills-and-terrain"></a>
 
-Similarity is RMS of normalized differences over available distance/gain/duration
-dimensions, with configured epsilon (0.1 km / 10 m / 0.1 h). Default maximum difference
-is 0.2 and nearest-history limit is 3. Recency prioritizes <=3, <=12, <=24 calendar
-months; older records remain visible but do not confirm current capability.
-Adverse comparable records remain visible even if the first three neighbors are positive.
-Terrain and critical obstacle compatibility are required for positive confirmation.
-Incomplete dimensional tuples can be displayed but cannot raise confidence.
+## Навыки и рельеф
 
-v1 supports history evidence, contradictions and conservative downward adjustment:
-recent comparable heavy/fatigue evidence changes an otherwise MATCH result to
-ABOVE_USUAL_LOAD. It **does not automatically raise comfortable thresholds or promote
-an above-usual/significant route based on positive history**. More ambitious positive
-category adjustment remains a separately validated v1.1 policy. Independent maxima
-from different hikes are never combined into a synthetic observation.
+Для отдельных требований маршрута, например каменистого участка, крутого спуска и немаркированной тропы, проверяются соответствующие навыки. Подтверждённое `YES` даёт `CONFIRMED`, заявленное `YES` — `DECLARED`, а заявленное `NO` при отсутствии подтверждённого `YES` — `INSUFFICIENT`. При недостатке сведений возвращается `NOT_CONFIRMED`. Для сложного или немаркированного маршрута аналогично проверяется заявленный опыт ориентирования. Требования по бродам применялись при включённой оценке препятствий.
 
-## Confidence And Ranking
+Отсутствие требуемого навыка приводит к `SIGNIFICANTLY_ABOVE`. Неизвестный критичный навык даёт `INSUFFICIENT_DATA`, если не выявлено существенное превышение. Физические показатели не компенсируют эти ограничения.
 
-Confidence means data sufficiency, not success probability. No relevant history
-means LOW. Complete compatible recent self-reported positive history can yield
-MEDIUM if there are no conflicts, unknown critical requirements or route warnings.
-HIGH requires at least three independently verified recent comparable observations.
-Current public completion inputs remain UNVERIFIED, so real MVP history cannot reach
-HIGH by simply uploading a KML or selecting an existing track. Interval category
-ambiguity, partial physical data or conflicting observations keeps confidence LOW.
+Опыт лесных и горных маршрутов выводится как заявленный некритичный опыт. При неизвестном рельефе или требованиях к ориентированию специальный опыт может требовать уточнения. При включённой оценке препятствий так же учитывается неполнота сведений о них. Модуль профиля не предоставляет независимо подтверждённых технических навыков. Для таких отметок потребуется доверенный источник данных, подключённый через модель предметной области.
 
-Main list contains only ELIGIBLE MATCH and ABOVE_USUAL_LOAD results. Sort by category,
-preference matches, confidence, then stable UUID. Preference score is number of
-matching route type/region/terrain fields. Excluded, verification, insufficient-data
-and significant-excess results retain reasons but never receive a recommendation rank.
-Structured factors include route/reference values and units where applicable.
-An Explanation Service can format these facts but cannot change decisions.
+<a name="history-policy"></a>
 
-Questionnaire reference provenance is SELF_DECLARED. The current Capability store
-does not retain a separate acquisition timestamp for each answer; obtainedAt remains
-null with acquisitionDateKnown:false. lastProfileUpdateAt is exposed separately and
-is never mislabelled as the date of obtaining a particular ability. Exact per-answer
-dates need a future questionnaire audit/history migration. Undocumented curator
-source notes keep route quality warnings and cannot raise confidence to MEDIUM/HIGH.
+## Использование истории прохождений
 
-## Storage, Operations And Limits
+Подбор читает историю без её изменения. Полные прохождения с корректной оценкой субъективного усилия (RPE) 1–3 считаются положительными наблюдениями, 4–5 — прохождениями с высокой нагрузкой. Незавершённый поход из-за физической усталости считается неблагоприятным наблюдением. Другие причины незавершения, например погода, нехватка времени или навигация, не свидетельствуют о физической неспособности. Это конкретное исключение по физической усталости согласует требования FR-048 и FR-051.
 
-New SQLAlchemy tables: user_matching_options, matching_route_requirements.
-Optimistic version checks prevent lost concurrent updates (409 + retry). At the end
-of evaluation capability/options versions are checked again to avoid mixing stale
-versions with concurrently updated history. Existing route geometry, DEM metrics,
-capability answers and completion records are untouched
-by matching. API preparation uses batched DB reads and no external service calls.
+Сходство определяется по среднеквадратичному нормированному различию доступных дистанции, набора и длительности. Параметры стабилизации (epsilon) составляют 0,1 км, 10 м и 0,1 ч. По умолчанию максимальное допустимое различие — 0,2, обычный лимит аналогов — 3. Приоритет давности определяется порогами 3, 12 и 24 календарных месяца. Более старые записи доступны для просмотра без подтверждения текущих возможностей. Неблагоприятные сравнимые наблюдения показываются, даже если три ближайших аналога положительные.
 
-Process-local counters expose requests, routes, errors, cumulative/max latency and
-status counts; structured logs contain counts/timing, not personal answers.
-Metrics reset on restart and are not a distributed production observability stack.
+Для положительного свидетельства нужны совместимый рельеф и полный набор показателей. Совместимость по критичным препятствиям учитывалась при включённой оценке препятствий. Неполные наборы могут отображаться, но уверенность от них не повышается.
 
-Auth and curator permissions are not implemented. Keep server on localhost; before
-publication add authenticated identity, ownership, curator roles and audit/retention
-controls. A user-entered source/date is not independent access verification.
-The source code still needs production migrations instead of startup create_all.
+При недавних сравнимых наблюдениях высокой нагрузки или утомления `MATCH` может понизиться до `ABOVE_USUAL_LOAD`. Противоречия в истории отображаются. Положительные наблюдения автоматически не расширяют комфортные пределы и не повышают категории маршрутов с превышением нагрузки. Улучшение категории по положительной истории отложено для отдельной проверки правил v1.1. Максимумы из разных походов не объединяются в условное наблюдение.
 
-## Verification
+<a name="confidence-and-ranking"></a>
 
-36 new tests cover ME-AT-001 through 015, interval/threshold boundaries, scope,
-missing data, constraints, skills, history/RPE/recency, conflict retention, stable
-ranking, provenance, versioning, malformed-route isolation, validation and no mutations.
-Complete offline suite: 148 passed, 2 opt-in external tests skipped.
+## Уверенность и ранжирование
 
-Local core benchmark: 20 batches of 100 prepared routes with 10 historical records,
-including serialization, measured p95 about 16 ms on this Mac (target <500 ms).
-This is a synthetic core benchmark, not an HTTP/database production-load claim.
-Browser smoke checks use a separate database copy; fabricated test reviews are never
-written into the user's working database. Desktop and mobile layouts are checked.
-# Уточнение правил 1.0.1
+Уровень уверенности описывает достаточность данных. При отсутствии релевантной истории возвращается `LOW`. По правилам ядра полная совместимая недавняя история с положительными наблюдениями из самоотчёта может дать `MEDIUM` при отсутствии противоречий, неизвестных критичных требований и предупреждений по маршруту. Для `HIGH` нужны как минимум три недавних сопоставимых и независимо проверенных наблюдения. При неоднозначности категории по диапазону, пропусках или противоречиях сохраняется `LOW`.
 
-Заявленный положительный опыт учитывается как `DECLARED`, не как `CONFIRMED`.
-Он допускает предварительное физическое соответствие с LOW confidence;
-UNKNOWN по требуемому навыку по-прежнему даёт INSUFFICIENT_DATA, NO — несоответствие.
-Это также относится к заявленному опыту ориентирования. История не превращает
-DECLARED в независимое подтверждение автоматически.
+В API прохождения по-прежнему имеют `UNVERIFIED`. Загрузка KML или выбор существующего трека сами по себе не подтверждают фактический путь. В текущем MVP предупреждение `OBSTACLE_ASSESSMENT_DISABLED` в адаптере удерживает уверенность на `LOW`. Подробнее в [методике](matching-methodology.md).
 
-Непроверенные OSM-кандидаты не входят в список доказанных требований к навыкам.
-Они дают отдельный фактор UNVERIFIED_ROUTE_OBSTACLE и NEEDS_VERIFICATION
-(если маршрут уже EXCLUDED, исключение сохраняется). Ответ YES в анкете не
+В основной список попадают только маршруты `ELIGIBLE` с результатом `MATCH` или `ABOVE_USUAL_LOAD`. Сортировка идёт по категории, совпадению предпочтений, уверенности и UUID. Предпочтения оцениваются числом совпадений типа маршрута, региона и видов рельефа. Исключённые маршруты, маршруты на проверку, результаты с недостатком данных или существенным превышением сохраняют причины без места в рейтинге. В структурированном объяснении указываются значения маршрута, справочные значения и единицы измерения, где применимо. Сервис объяснений может оформить эти сведения без изменения решения.
+
+Источник заявленных параметров анкеты отмечается как `SELF_DECLARED`. Модуль профиля не хранит отдельную дату получения каждого ответа, поэтому `obtainedAt` остаётся `null`, а `acquisitionDateKnown` — `false`. Поле `lastProfileUpdateAt` означает последнее изменение профиля. Для дат отдельных ответов потребуется отдельная история изменений анкеты и миграция. Отсутствие записи об источнике сведений у куратора вызывает предупреждение, которое мешает повысить уверенность до `MEDIUM` или `HIGH`.
+
+<a name="storage-operations-and-limits"></a>
+
+## Хранение, эксплуатация и ограничения
+
+SQLAlchemy хранит настройки в `user_matching_options`, а сведения о маршруте — в `matching_route_requirements`. Оптимистическая проверка версии предотвращает потерю параллельных изменений (409, возможен повтор). В конце оценки повторно проверяются версии профиля и настроек, чтобы свежие изменения истории не смешивались с устаревшими версиями. Подготовка данных для API выполняет пакетное чтение из базы и не вызывает внешние сервисы. Подбор не меняет исходную геометрию, метрики ЦМР, ответы анкеты или записи о прохождениях.
+
+Счётчики процесса включают запросы, маршруты, ошибки, суммарную и максимальную длительность расчётов и число результатов по статусам. Структурированные логи содержат числа и время, персональные ответы в них не записываются. Счётчики сбрасываются при перезапуске.
+
+Сервер рассчитан на localhost. Перед открытой публикацией нужно добавить аутентификацию, проверку владельца, роли кураторов, аудит и правила хранения данных. Источник и дата, введённые пользователем, не дают независимого подтверждения доступности. Для рабочего развёртывания также нужны миграции вместо стартового `create_all`.
+
+<a name="verification"></a>
+
+## Проверка
+
+36 тестов модуля покрыли ME-AT-001–015, границы интервалов и порогов, область применения, пропуски, ограничения, навыки, историю, RPE, давность, сохранение противоречий, стабильное ранжирование, источники данных, версии, изоляцию повреждённых записей, валидацию и отсутствие изменений исходных данных. На момент этой проверки прошли 148 тестов без сети, два сетевых теста были пропущены.
+
+В локальном синтетическом замере ядра обработано 20 пакетов по 100 подготовленных треков с 10 записями истории и сериализацией. На этом Mac p95 составил около 16 мс при цели менее 500 мс. Замер не включает нагрузку HTTP и рабочей базы. Быстрая проверка широкого и мобильного интерфейса выполнялась на отдельной копии базы.
+
+## Уточнение правил 1.0.1
+
+Этот раздел описывает поведение при выпуске 1.0.1. Сценарий с препятствиями сейчас отключён.
+
+Заявленный положительный опыт учитывается как `DECLARED`. Он допускает
+предварительное физическое соответствие с уровнем уверенности `LOW`.
+Ответ `UNKNOWN` по требуемому навыку даёт `INSUFFICIENT_DATA`, ответ `NO` —
+несоответствие. Эти правила распространяются на ориентирование. История
+сама по себе не подтверждает заявленный опыт.
+
+Непроверенные кандидаты OSM не входят в список доказанных требований к навыкам.
+Они дают отдельный фактор `UNVERIFIED_ROUTE_OBSTACLE` и статус `NEEDS_VERIFICATION`
+(если маршрут уже `EXCLUDED`, исключение сохраняется). Ответ `YES` в анкете не
 устраняет необходимость проверить препятствие. Ручной пустой список препятствий
 не удаляет OSM-кандидата. Механизм документированного разрешения кандидатов
 добавлен в 1.0.2.
 
-В UI указаны конкретные навыки и ссылка на раскрываемый раздел технического опыта.
+В интерфейсе указаны конкретные навыки и ссылка на раскрываемый раздел технического опыта.
 
-## Проверка препятствий 1.0.2
+### Проверка препятствий 1.0.2
 
-В сведениях маршрута добавлена проверка OSM-объектов на треке:
-CONFIRMED / REJECTED / UNRESOLVED с обязательными датой и основанием.
-POST /api/v1/routes/{id}/obstacle-reviews. GET matching-requirements возвращает
-osmObstacles с решением и историей. Решения append-only в таблице
-matching_obstacle_reviews; исходный enrichment snapshot не изменяется.
-Применяются решения для той же версии OSM и fingerprint объекта/occurrences,
-не старше 365 дней. Новый OSM-расчёт требует повторной проверки.
-REJECTED снимает только конкретную OSM-находку, не ручные требования;
-CONFIRMED добавляет препятствие, включая брод из UNKNOWN_WATER_CROSSING;
-UNRESOLVED оставляет необходимость проверки. ID решений включены в provenance.
-Это локальный кураторский MVP без авторизации, не публичная модерация.
+В сведениях маршрута появилась проверка объектов OSM со статусами
+`CONFIRMED`, `REJECTED` и `UNRESOLVED`. Для записи обязательны дата и основание.
+`POST /api/v1/routes/{id}/obstacle-reviews` добавляет решение.
+`GET /api/v1/routes/{uuid}/matching-requirements` возвращает `osmObstacles` с
+решением и историей. Решения добавляются в `matching_obstacle_reviews` без
+перезаписи предыдущих записей и без правок исходного снимка OSM.
 
+Действуют только решения не старше 365 дней для той же версии OSM и того же
+отпечатка объекта и его прохождений. Новый расчёт OSM требует повторной проверки.
+`REJECTED` снимает конкретную находку OSM, сохраняя ручные требования.
+`CONFIRMED` добавляет препятствие, в том числе брод при подтверждении
+`UNKNOWN_WATER_CROSSING`. `UNRESOLVED` сохраняет необходимость проверки.
+Идентификаторы решений входят в сведения об источниках. Кураторский сценарий
+рассчитан на локальную работу без аутентификации.

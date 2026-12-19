@@ -1,125 +1,95 @@
-# OSM Enrichment
+<a name="osm-enrichment"></a>
 
-## Architecture
+# Обогащение треков данными OpenStreetMap
 
-`osm/` extends existing KML Route Processing without a separate service.
-Geometry is validated before each independent branch. DEM failures do not block
-OSM; OSM failures do not modify elevation, time, original KML or coordinates.
+В текущем MVP поиск препятствий по умолчанию отключён (`OSM_OBSTACLE_DETECTION_ENABLED=false`, алгоритм 1.2.0). Сопоставление трека с сетью OSM, данные о поверхности и диагностика геометрии доступны. Интерфейс скрывает маркеры, списки и предупреждения, связанные только с препятствиями. Ранее опубликованные снимки сохраняются. Описание распознавания препятствий ниже относится к режиму с включённым поиском и историческим результатам.
 
-The pipeline is Overpass acquisition -> Valhalla pedestrian `trace_attributes`
-with `shape_match=map_snap` -> matching validation -> surface normalization ->
-explicit obstacles and `WaterCrossingDetector` -> quality validation.
+<a name="architecture"></a>
 
-Local spatial operations use Shapely and a pyproj AEQD projection. All segment
-distances and distribution denominators remain original WGS84 2D traversal
-distances. Sampling retains original vertices, returns and loops. Matching is
-batched with one overlapping point; each traversal interval is stored in order.
-Returned Valhalla edge geometry is diagnostic, never a replacement track.
+## Архитектура
 
-Matched intervals must preserve edge order, continuity, deviation and path-length
-bounds. Way boundaries, restricted foot access, missing source ways and plausible
-parallel alternatives are treated conservatively. AMBIGUOUS/UNMATCHED intervals
-have UNKNOWN surface. Raw OSM tags are separate from normalized attributes.
+Модуль `osm/` дополняет обработку треков без отдельного сервиса. Каждая ветка независимо проверяет геометрию. Сбои ЦМР не блокируют OSM. Сбои OSM не затрагивают данные о высоте, время, исходный файл и координаты.
 
-SQLite stores `route_enrichment_state`, `route_enrichment_runs` and
-`osm_query_cache`; versioned run JSON contains objects, raw matching responses,
-segments, obstacles and occurrences. Stable UUID5 identifiers avoid duplicate
-objects within results. Prior snapshots intentionally remain in history.
-CAS state claims, execution tokens, leases and startup recovery prevent a stale
-worker from publishing over a newer run. Results switch atomically only after
-successful validation. Repeated POST during active work returns that same run.
+Сначала данные запрашиваются через Overpass. Затем Valhalla сопоставляет трек с пешеходной сетью через `trace_attributes` с `shape_match=map_snap`. Модуль проверяет сопоставление, нормализует покрытия, при включённом поиске обрабатывает препятствия (в том числе через `WaterCrossingDetector`) и оценивает качество результата.
 
-## Configuration
+Пространственные операции используют Shapely и азимутальную равнопромежуточную проекцию (AEQD) из pyproj. Длины отрезков и знаменатели для расчёта долей берутся из исходной длины прохождения в 2D на WGS84. При выборке сохраняются исходные вершины, возвраты и петли. Пакеты сопоставления перекрываются на одну точку. Интервалы прохождения хранятся по порядку. Геометрия рёбер Valhalla используется для диагностики, а исходный трек сохраняется.
 
-Settings are environment variables or `.env` entries prefixed `OSM_`.
+Для сопоставленных интервалов проверяются порядок рёбер, непрерывность, отклонение и допустимое отношение длин. Границы путей, ограничения пешего доступа, отсутствующие в источнике пути и правдоподобные параллельные варианты обрабатываются с учётом неопределённости. Интервалы `AMBIGUOUS` и `UNMATCHED` получают покрытие `UNKNOWN`. Исходные теги OSM хранятся отдельно от нормализованных атрибутов.
 
-| Variable suffix | Default | Meaning |
+В SQLite используются таблицы `route_enrichment_state`, `route_enrichment_runs` и `osm_query_cache`. Версионированный JSON прогона хранит объекты, исходные ответы сервиса сопоставления, отрезки, препятствия и отдельные прохождения препятствий. Стабильные UUID5 предотвращают дубли объектов в результатах. Предыдущие снимки остаются в истории.
+
+Атомарный захват задачи с проверкой состояния (CAS), токены выполнения, ограниченный срок захвата и восстановление после запуска защищают свежий результат от перезаписи устаревшим исполнителем. Переключение опубликованного результата выполняется атомарно после успешной проверки. Повторный `POST` во время работы возвращает тот же прогон.
+
+<a name="configuration"></a>
+
+## Настройки
+
+Настройки задаются в окружении или в `.env`. К приведённым суффиксам добавляется префикс `OSM_`.
+
+| Суффикс переменной | По умолчанию | Назначение |
 | --- | --- | --- |
-| OVERPASS_URL | https://overpass-api.de/api/interpreter | Overpass endpoint |
-| VALHALLA_URL | https://valhalla1.openstreetmap.de | Valhalla base URL |
-| ALLOWED_HOSTS | overpass-api.de,valhalla1.openstreetmap.de | Exact hostname allowlist |
-| SEARCH_BUFFER_M | 100 | OSM acquisition corridor buffer |
-| TILE_SIZE_M / MAX_TILES | 10000 / 32 | Bounded query tiling |
-| TIMEOUT_S / QUERY_TIMEOUT_S | 45 / 30 | HTTP and Overpass query timeout |
-| ATTEMPTS / RETRY_BACKOFF_S | 3 / 1 | Bounded exponential retry |
-| MIN_INTERVAL_S | 1 | Process-local per-host request interval |
-| CACHE_TTL_S | 86400 | Persistent Overpass query cache TTL |
-| MAX_RESPONSE_BYTES | 16777216 | Streamed response size limit |
-| MAX_OBJECTS / MAX_OBJECT_POINTS | 30000 / 50000 | Geometry resource limits |
-| MATCHING_STEP_M | 20 | Matching sample step plus original vertices |
-| MAX_TRACE_POINTS / TRACE_BATCH_SIZE | 16000 / 2000 | Trace limits |
-| MAX_DEVIATION_M | 30 | Initial engineering tolerance, not a standard |
-| MAX_PATH_LENGTH_RATIO | 1.5 | Reject implausible detours and shortcuts |
-| AMBIGUITY_MARGIN_M | 5 | Conservative parallel-way ambiguity margin |
-| OBSTACLE_SEARCH_BUFFER_M | 15 | Nearby point candidate search |
-| CROSSING_TOLERANCE_M | 3 | Passage tolerance and adjacent hit deduplication |
-| MINIMUM_MATCHING_COVERAGE | 0.8 | Low-coverage review threshold |
-| LEASE_SECONDS / ALGORITHM_VERSION | 300 / 1.1.0 | Recovery and provenance |
+| OVERPASS_URL | https://overpass-api.de/api/interpreter | Адрес Overpass |
+| VALHALLA_URL | https://valhalla1.openstreetmap.de | Базовый адрес Valhalla |
+| ALLOWED_HOSTS | overpass-api.de,valhalla1.openstreetmap.de | Список разрешённых точных имён хостов |
+| SEARCH_BUFFER_M | 100 | Ширина буфера коридора запроса OSM |
+| TILE_SIZE_M / MAX_TILES | 10000 / 32 | Размер и максимальное число ячеек при разбиении запроса |
+| TIMEOUT_S / QUERY_TIMEOUT_S | 45 / 30 | Тайм-ауты HTTP и запроса Overpass |
+| ATTEMPTS / RETRY_BACKOFF_S | 3 / 1 | Лимит попыток и начальная задержка для повторов с экспоненциальным ростом |
+| MIN_INTERVAL_S | 1 | Минимальный интервал между запросами к одному хосту в процессе |
+| CACHE_TTL_S | 86400 | Время жизни постоянного кэша запросов Overpass |
+| MAX_RESPONSE_BYTES | 16777216 | Максимальный размер потокового ответа |
+| MAX_OBJECTS / MAX_OBJECT_POINTS | 30000 / 50000 | Ограничения на размер геометрии |
+| MATCHING_STEP_M | 20 | Шаг выборки для сопоставления с сохранением исходных вершин |
+| MAX_TRACE_POINTS / TRACE_BATCH_SIZE | 16000 / 2000 | Максимум точек трека и размер пакета |
+| MAX_DEVIATION_M | 30 | Предварительный допуск отклонения, выбранный для прототипа |
+| MAX_PATH_LENGTH_RATIO | 1.5 | Порог для отсева неправдоподобных обходов и сокращений пути |
+| AMBIGUITY_MARGIN_M | 5 | Допуск для определения неоднозначности параллельных путей |
+| OBSTACLE_SEARCH_BUFFER_M | 15 | Буфер поиска ближайших точечных препятствий |
+| CROSSING_TOLERANCE_M | 3 | Допуск определения прохода и объединения соседних обнаружений |
+| MINIMUM_MATCHING_COVERAGE | 0.8 | Порог покрытия, ниже которого нужна проверка |
+| LEASE_SECONDS / ALGORITHM_VERSION | 300 / 1.2.0 | Срок захвата задачи и версия алгоритма в метаданных |
+| OBSTACLE_DETECTION_ENABLED | false | Включение поиска препятствий |
 
-Re-enrichment can reuse still-fresh cached data. Set `OSM_CACHE_TTL_S=0` before
-starting a new run to request refreshed OSM data; previous runs remain unchanged.
-Changing endpoints also requires updating the allowlist. Only public HTTPS
-endpoints on port 443 are supported; local endpoints are deliberately rejected.
+Повторное обогащение может использовать ещё актуальные данные из кэша. Чтобы при новом запуске запросить свежие данные OSM, задайте `OSM_CACHE_TTL_S=0`. Предыдущие прогоны сохраняются. При смене адресов обновите список разрешённых хостов. Поддерживаются публичные HTTPS-адреса на порту 443.
 
-The macOS system Python 3.9 in this workspace uses LibreSSL 2.8.3 and cannot
-negotiate TLS with the default Valhalla host. `.venv-modern` uses Python 3.12.14
-and OpenSSL 3.5.8; certificate validation stays enabled. Use that environment
-for this machine's server and live tests. Offline tests pass on both runtimes.
+В исходном окружении macOS системный Python 3.9 использует LibreSSL 2.8.3 и не устанавливает TLS-соединение с сервером Valhalla по умолчанию. Окружение `.venv-modern` использует Python 3.12.14 и OpenSSL 3.5.8 с включённой проверкой сертификатов. На этой машине оно используется для сервера и сетевых тестов. Тесты без сети проходили в обоих окружениях.
 
-## Result Semantics
+<a name="result-semantics"></a>
 
-`osmEnrichment.result` contains `mapMatching`, `surfaces`, `sacScale`,
-`trailVisibility`, `obstacles`, `quality`, source metadata and warnings.
-Coverage is known length divided by full original distance, not confidence.
-`status` describes execution; `quality.osmDataStatus` is COMPLETE, PARTIAL,
-REVIEW_REQUIRED or FAILED. A successful run can require review.
+## Интерпретация результатов
 
-Obstacles retain tags and geographic relation CROSSED/NEARBY. Nearby candidates
-have no occurrence. Repeated passages refer to one object. OSM-based passage
-evidence does not verify present-day conditions: objects remain UNVERIFIED or
-REVIEW_REQUIRED, without fabricated `lastVerifiedAt`.
+`osmEnrichment.result` содержит `mapMatching`, `surfaces`, `sacScale`, `trailVisibility`, `obstacles`, `quality`, метаданные источников и предупреждения. Покрытие показывает долю исходной длины, для которой известен показатель. Поле `status` описывает выполнение задачи. Поле `quality.osmDataStatus` принимает `COMPLETE`, `PARTIAL`, `REVIEW_REQUIRED` или `FAILED`. Даже успешный прогон может требовать проверки.
 
-Unknown water crossings are never inferred to be fords. Bridge evidence must
-belong to the matched way and intersect the water geometry. Tunnel and explicit
-numeric layer differences can establish grade separation. Coincident water
-lines alone are not crossings. Flooding, seasonality and current access remain
-unknown. No objects found does not mean a safe or obstacle-free route.
+При включённом поиске препятствий для объектов сохраняются теги и пространственное отношение `CROSSED` или `NEARBY`. Для объектов рядом с треком факт прохождения не записывается. Повторные прохождения ссылаются на один объект. Данные OSM об обнаруженном проходе не подтверждают его текущее состояние, поэтому объекты получают `UNVERIFIED` или `REVIEW_REQUIRED` без вымышленного `lastVerifiedAt`.
 
-## Verification Report, 2026-10-11
+Неизвестные водные пересечения не классифицируются как броды. Для подтверждения моста его признаки должны относиться к сопоставленному пути, пересекающему геометрию воды. Тоннель или явно заданные разные числовые слои могут указывать на пересечение в разных уровнях. Совпадающие линии воды сами по себе не считаются пересечением. Затопление, сезонность и текущая доступность остаются неизвестными. Пустой результат поиска отражает только полученные данные.
 
-The original user KML is retained in `tests/fixtures/kuzemkino.kml`:
-191 coordinates, closed route with repeats, original distance 12743.092684 m.
+<a name="verification-report-2026-10-11"></a>
 
-Live run of route `90689673-ef34-4b81-99da-c77b182485f2`, version 2:
+## Отчёт о проверке от 11 октября 2026 года
 
-| Measure | Observed result |
+Оригинальный KML находится в `tests/fixtures/kuzemkino.kml`. Он содержит 191 координату и описывает замкнутый маршрут с повторными участками, длина которого составляет 12743,092684 м.
+
+Результаты сетевого прогона версии 2 для маршрута `90689673-ef34-4b81-99da-c77b182485f2`:
+
+| Показатель | Результат |
 | --- | --- |
-| OSM objects | 32 |
-| Matched length | 12022.237192 m (94.3432%) |
-| Ambiguous length | 522.593609 m |
-| Unmatched length | 198.261884 m |
-| SAND | 7745.603304 m (60.7828%) |
-| UNKNOWN surface | 4997.489380 m (39.2172%) |
-| SAC / visibility coverage | 0% / 0%, not inferred |
-| Obstacles / occurrences | 0 / 0 in retrieved data |
-| Quality | REVIEW_REQUIRED |
-| Original DEM metrics | Unchanged: 3D 12747.21 m, gain/loss 72/72 m |
+| Объекты OSM | 32 |
+| Сопоставленная длина | 12022,237192 м (94,3432%) |
+| Неоднозначная длина | 522,593609 м |
+| Несопоставленная длина | 198,261884 м |
+| Покрытие `SAND` | 7745,603304 м (60,7828%) |
+| Покрытие `UNKNOWN` | 4997,489380 м (39,2172%) |
+| Покрытие SAC / видимости тропы | 0% / 0%, значения отсутствуют |
+| Препятствия / прохождения | 0 / 0 в полученных данных |
+| Качество | REVIEW_REQUIRED |
+| Исходные показатели ЦМР | 3D-длина 12747,21 м, набор/сброс 72/72 м, без изменений при OSM-обработке |
 
-Valhalla `/status` confirmed version `3.9.1-34639a3`, `trace_attributes`, and
-tileset timestamp `1791742349`. Raw response format and pedestrian matching
-were exercised successfully. Run 1 failed on old-runtime TLS and remains in
-history. Run 2 successfully published after switching runtime. Public data can
-change; these numbers are observations, not permanent expected live values.
+Valhalla через `/status` подтвердила версию `3.9.1-34639a3` и временную метку набора тайлов `1791742349`. Проверены формат ответа `trace_attributes` и пешеходное сопоставление. Первый прогон завершился ошибкой TLS в старом окружении и сохранился в истории. Второй был успешно опубликован после смены окружения. Значения отражают состояние публичных данных на момент прогона.
 
-Offline tests exercise exact/shifted tracks, parallel ambiguity, missing ways,
-returns, self-crossing loops, batch boundaries, original KML balance, unknown and
-mixed surfaces, repeated fords, nearby ford/bridge rejection, steps, wetland,
-water crossings, bridge/tunnel/layer evidence, caching, resource limits, retries,
-API/profile integration, concurrent claims and stale-worker publication fencing.
-The complete offline suite passed 72 tests; two external-source tests are opt-in.
-Desktop UI was inspected with the real result. Field verification, production
-load testing, multi-worker shared limits and a regional PostGIS deployment have
-not been performed.
+Тесты без сети проверяли точные и смещённые треки, неоднозначность параллельных путей, отсутствующие пути, возвраты, самопересечения, границы пакетов, соответствие исходной длине KML, неизвестные и смешанные покрытия, повторные броды, отбрасывание ближайших бродов и мостов вне трека, ступени, заболоченные участки, водные пересечения, признаки мостов, тоннелей и слоёв, кэширование, лимиты, повторы, API и профиль, параллельный захват задач и защиту от публикации устаревшим исполнителем.
+
+На момент отчёта прошли 72 теста без сети. Два теста с внешними сервисами включаются явно. Интерфейс на широком экране проверен с реальным результатом. Полевая проверка, промышленное нагрузочное тестирование, общие лимиты для нескольких воркеров и региональное развёртывание PostGIS оставались за рамками проверки.
 
 ```bash
 source .venv-modern/bin/activate
@@ -127,44 +97,29 @@ pytest -q
 RUN_LIVE_OSM=1 pytest -q -m live_osm
 ```
 
-## Limits And Deployment
+<a name="limits-and-deployment"></a>
 
-Use one worker with public providers: rate limiting is process-local, not a
-distributed quota. Public Overpass/Valhalla are best-effort MVP dependencies,
-not production SLAs. Antimeridian routes are explicitly unsupported, very long
-routes are bounded, unsupported relation geometry emits a warning. Missing
-ways are not replaced with nearby roads. A source-way boundary inside one sample
-interval is conservatively ambiguous; network version differences remain possible.
+## Ограничения и развёртывание
 
-URL configuration is admin-only; HTTPS, exact host allowlisting, public DNS/IP
-checks, no credentials, no redirects, no environment proxy and response limits
-reduce SSRF risk. DNS checks do not pin the subsequent connection's IP; production
-must additionally enforce egress rules against DNS rebinding. There is no auth
-or per-user API quota yet; do not expose this local MVP publicly as-is.
-Tables currently use `create_all`; Alembic migrations remain future work.
+С публичными источниками используется один воркер, потому что ограничитель частоты действует внутри процесса. Публичные Overpass и Valhalla используются без гарантий доступности. Треки через антимеридиан не поддерживаются, для очень длинных маршрутов действуют лимиты, а неподдерживаемая геометрия отношений OSM вызывает предупреждение. При отсутствии пути соседняя дорога не подставляется. Если граница пути источника попадает внутрь интервала выборки, интервал считается неоднозначным. Версии сети у поставщиков могут различаться.
 
-OSM attribution and ODbL provenance are exposed in API and UI. Public releases
-need a licensing review for their actual database/publication model.
+Менять URL может только администратор. Риск SSRF снижают HTTPS, список точных имён хостов, проверка публичных DNS/IP, запрет учётных данных, перенаправлений и прокси из окружения, а также лимиты ответов. DNS-проверка не фиксирует IP последующего соединения, поэтому в рабочем развёртывании для защиты от DNS rebinding требуются правила исходящего трафика. MVP не реализует аутентификацию и квоты API на пользователя и рассчитан на локальное использование. Таблицы создаются через `create_all`. Миграции Alembic ещё предстоит добавить.
 
-## Primary References
+Авторство OSM и сведения о лицензии ODbL отображаются в API и интерфейсе. Перед открытой публикацией нужно проверить лицензионные условия для выбранной модели хранения и распространения данных.
 
-- [Valhalla Map Matching](https://valhalla.github.io/valhalla/api/map-matching/)
+<a name="primary-references"></a>
+
+## Основные источники
+
+- [Сопоставление треков с сетью в Valhalla](https://valhalla.github.io/valhalla/api/map-matching/)
 - [Overpass QL](https://wiki.openstreetmap.org/wiki/Overpass_API/Overpass_QL)
-- [OSM SAC scale](https://wiki.openstreetmap.org/wiki/Key:sac_scale)
-- [OSM Attribution](https://osmfoundation.org/wiki/Attribution_Guidelines)
-# Surface Diagnostics UI
+- [Шкала SAC в OpenStreetMap](https://wiki.openstreetmap.org/wiki/Key:sac_scale)
+- [Правила указания авторства OpenStreetMap](https://osmfoundation.org/wiki/Attribution_Guidelines)
 
-MVP scope update: obstacle detection is disabled by default with
-OSM_OBSTACLE_DETECTION_ENABLED=false (algorithm 1.2.0). Existing published
-snapshots remain immutable. The UI omits obstacle markers/lists and obstacle-only
-quality warnings; surface coverage and geometry diagnostics remain available.
+<a name="surface-diagnostics-ui"></a>
 
-Track detail maps show diagnostic overlays from the published OSM snapshot only.
-Unknown distance is classified as unmatched, ambiguous, missing surface tag,
-unsupported raw surface, or missing matched OSM object. Checkbox filters control
-both map layers and interval rows. Selecting a row fits the corresponding geometry
-and opens a popup with distance along the track, length, way IDs and raw values.
-Adjacent intervals of the same reason merge only if geometry and route distance
-are contiguous; repeated passes remain ordered. Original geometry and snapshots
-are not edited, and reported coverage is not increased by this visualization.
+## Диагностика покрытия в интерфейсе
 
+Карта трека строит диагностические слои только по опубликованному снимку OSM. Для участков с неизвестным покрытием показываются причины: отсутствие сопоставления, неоднозначное сопоставление, отсутствие тега `surface`, неподдерживаемое исходное значение или отсутствие сопоставленного объекта OSM.
+
+Фильтры одновременно управляют слоями карты и строками списка участков. При выборе строки карта приближается к участку и открывает карточку с километражем, длиной, идентификаторами путей и исходными значениями. Соседние интервалы с одной причиной объединяются только при непрерывной геометрии и километраже. Повторные проходы сохраняют порядок. Диагностика использует исходную геометрию и снимки как данные для чтения и не повышает рассчитанную долю известного покрытия.
